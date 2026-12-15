@@ -165,7 +165,7 @@ def process_region(
     to_latlon, _          = get_transformers(detect_crs(dataset))
 
     selection = select_region(dataset, bbox_latlon, time_range, variable)
-    da = selection[variable]
+    da = selection[variable].load()  # read once; every statistic below uses it
 
     # ── Actual (grid-snapped) extent of the selection, in lat/lon ──────────────
     # Used for both the stats block (agent-facing) and the heatmap overlay
@@ -191,7 +191,7 @@ def process_region(
     spatial = da.mean(dim=t_dim)
 
     # ── Statistics ────────────────────────────────────────────────────────────
-    flat  = da.values.flatten()
+    flat  = da.values.ravel()
     valid = flat[~np.isnan(flat)]
 
     # Trend: slope of the spatially-averaged time series in units per year
@@ -243,9 +243,13 @@ def process_region(
 
     grid = spatial.transpose(y_dim, x_dim).values
 
-    max_val = float(np.nanmax(grid)) if not np.all(np.isnan(grid)) else 1.0
+    # The color scale always includes 0, and extends below it for variables with
+    # negative values (groundwater head, evapotranspiration).
+    has_data = not np.all(np.isnan(grid))
+    max_val  = max(float(np.nanmax(grid)), 0.0) if has_data else 1.0
+    min_val  = min(float(np.nanmin(grid)), 0.0) if has_data else 0.0
     cmap    = plt.get_cmap("turbo")
-    norm    = mcolors.Normalize(vmin=0, vmax=max_val)
+    norm    = mcolors.Normalize(vmin=min_val, vmax=max_val)
     rgba    = cmap(norm(grid))
     rgba[np.isnan(grid), 3] = 0.0  # transparent NaN (land / out-of-domain mask)
 
@@ -258,6 +262,7 @@ def process_region(
         "image_b64": img_b64,
         "bounds":    [selection_extent["sw"], selection_extent["ne"]],
         "max_val":   round(max_val, 4),
+        "min_val":   round(min_val, 4),
     }
 
     # ── Time series (spatial mean over selected region) ────────────────────────
@@ -302,6 +307,7 @@ def export_region_netcdf(
     max_bytes: int | None = None,
     max_source_bytes: int | None = None,
     source_name: str = "",
+    label: str = "",
 ) -> tuple[bytes, str]:
     """
     Write the user's selection (same slice as process_region) to a CF NetCDF-4
@@ -352,7 +358,9 @@ def export_region_netcdf(
     out.attrs["clio_time_range"]        = f"{start}/{end}"
     out.attrs.setdefault("Conventions", "CF-1.8")
 
-    safe_var = re.sub(r"[^A-Za-z0-9_-]+", "_", variable)
+    if "layer" in selection.coords and "layer" not in selection.dims:
+        label = f"{label}_layer{int(selection['layer'])}"
+    safe_var = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{label}_{variable}".strip("_"))
     filename = f"clio_{safe_var}_{start}_{end}.nc"
 
     # netCDF4 can only write to a path; Cloud Run's /tmp is in memory anyway.

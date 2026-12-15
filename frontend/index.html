@@ -226,9 +226,17 @@
     <div class="section">
       <div class="section-label">Selection Controls</div>
       <div id="controls">
+        <div class="ctrl-group" id="scenario-group" style="display:none">
+          <label for="scenario-select">Scenario</label>
+          <select id="scenario-select"></select>
+        </div>
         <div class="ctrl-group">
-          <label>Variable</label>
+          <label for="variable-select">Variable</label>
           <select id="variable-select"><option value="">Loading…</option></select>
+        </div>
+        <div class="ctrl-group" id="layer-group" style="display:none">
+          <label for="layer-select">Model Layer</label>
+          <select id="layer-select"></select>
         </div>
         <div class="ctrl-group">
           <label>Start Date</label>
@@ -271,7 +279,7 @@
 // ── State ──────────────────────────────────────────────────────────────────
 let currentBbox      = null;   // {sw:[lat,lon], ne:[lat,lon]}
 let selectionContext = null;   // stats dict forwarded to /query
-let loadedRequest    = null;   // {bbox, time_range, variable} of the data on screen
+let loadedRequest    = null;   // {bbox, time_range, scenario, variable, layer} of the data on screen
 let tsChart          = null;
 let heatOverlay      = null;
 let drawnItems       = null;
@@ -585,24 +593,61 @@ inputEl.addEventListener("keypress", (e) => {
 });
 
 // ── Dataset info → populate controls ──────────────────────────────────────
+let scenarios = [];
+
+function fillSelect(id, options, keep) {
+  const sel = document.getElementById(id);
+  sel.innerHTML = "";
+  options.forEach(([value, text]) => sel.add(new Option(text, value)));
+  if (options.some(([value]) => String(value) === keep)) sel.value = keep;
+}
+
+function currentScenario() {
+  const id = document.getElementById("scenario-select").value;
+  return scenarios.find(s => s.id === id);
+}
+
+function currentVariable() {
+  return currentScenario().variables[document.getElementById("variable-select").value];
+}
+
+// Each scenario has its own variables and period: keep the variable and layer
+// the user had where they exist, and reset the dates when the period differs.
+function onScenarioChange() {
+  fillSelect("variable-select",
+    Object.entries(currentScenario().variables).map(([id, v]) => [id, v.long_name]),
+    document.getElementById("variable-select").value);
+  onVariableChange();
+}
+
+function onVariableChange() {
+  const { layers, time_range } = currentVariable();
+  fillSelect("layer-select",
+    layers.map((n, i) => [n, i === 0 ? `${n} (top)` : i === layers.length - 1 ? `${n} (bottom)` : `${n}`]),
+    document.getElementById("layer-select").value);
+  document.getElementById("layer-group").style.display = layers.length ? "" : "none";
+
+  const start = document.getElementById("start-date");
+  const end   = document.getElementById("end-date");
+  const overlaps = start.value && end.value &&
+    start.value <= time_range.end && end.value >= time_range.start;
+  if (!overlaps || start.value === start.min) start.value = time_range.start;
+  if (!overlaps || end.value === end.max)     end.value   = time_range.end;
+  [start, end].forEach(el => { el.min = time_range.start; el.max = time_range.end; });
+}
+
+document.getElementById("scenario-select").addEventListener("change", onScenarioChange);
+document.getElementById("variable-select").addEventListener("change", onVariableChange);
+
 async function loadDatasetInfo() {
   try {
     const res  = await fetch("/dataset/info");
     const info = await res.json();
 
-    // Populate variable dropdown
-    const sel = document.getElementById("variable-select");
-    sel.innerHTML = "";
-    const skip = new Set(["crs", "spatial_ref", "grid_mapping"]);
-    info.variables.filter(v => !skip.has(v)).forEach(v => {
-      const opt = document.createElement("option");
-      opt.value = opt.textContent = v;
-      sel.appendChild(opt);
-    });
-
-    // Set default time range
-    document.getElementById("start-date").value = info.time_range.start;
-    document.getElementById("end-date").value   = info.time_range.end;
+    scenarios = info.scenarios;
+    fillSelect("scenario-select", scenarios.map(s => [s.id, s.label]));
+    document.getElementById("scenario-group").style.display = scenarios.length > 1 ? "" : "none";
+    onScenarioChange();
 
     // Fit map to dataset extent
     const sw = L.latLng(info.lat_lon_bounds.sw[0], info.lat_lon_bounds.sw[1]);
@@ -637,8 +682,12 @@ document.getElementById("load-btn").addEventListener("click", async () => {
     const request = {
       bbox:       currentBbox,
       time_range: [startDate, endDate],
+      scenario:   document.getElementById("scenario-select").value,
       variable,
     };
+    if (currentVariable().layers.length) {
+      request.layer = Number(document.getElementById("layer-select").value);
+    }
     const res  = await fetch("/region/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -653,7 +702,7 @@ document.getElementById("load-btn").addEventListener("click", async () => {
     }
 
     renderHeatmap(data.heatmap);
-    renderTimeSeries(data.timeseries, variable);
+    renderTimeSeries(data.timeseries, data.stats.long_name);
     renderStats(data.stats);
 
     // Store for LLM context
@@ -765,7 +814,7 @@ function renderTimeSeries(ts, variable) {
 function renderStats(stats) {
   document.getElementById("stats-section").style.display = "block";
   document.getElementById("stats-label").textContent =
-    `${stats.variable} — Regional Statistics`;
+    `${stats.long_name} — Regional Statistics`;
 
   const fmt  = v => (v === null || v === undefined) ? "N/A" : v.toFixed(3);
   const fmtT = v => {
@@ -786,6 +835,8 @@ function renderStats(stats) {
     : "N/A";
 
   document.getElementById("stats-meta").textContent =
+    [stats.scenario, stats.model_layer && `Layer ${stats.model_layer}`, stats.note]
+      .filter(Boolean).map(s => s + " · ").join("") +
     `Units: ${stats.units} · Period: ${stats.time_range[0]} → ${stats.time_range[1]} · ${stats.null_pct}% no-data`;
 }
 </script>

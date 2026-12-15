@@ -22,9 +22,15 @@ if [ -z "${IMAGE:-}" ]; then
     BUILD_IMAGE=true
 fi
 DATA="/data/$DATA_VERSION"
+# NETCDF_FILE=all serves every scenario in catalog.json (see prepare_data.py).
+if [ "$NETCDF_FILE" = all ]; then
+    NETCDF_DATA_PATH="$DATA/netcdf"
+else
+    NETCDF_DATA_PATH="$DATA/netcdf/$NETCDF_FILE"
+fi
 
 ENV_VARS=(
-    "NETCDF_DATA_PATH=$DATA/netcdf/$NETCDF_FILE"
+    "NETCDF_DATA_PATH=$NETCDF_DATA_PATH"
     "CHROMADB_PATH=/tmp/chromadb"
     "CHROMADB_COLLECTION=$CHROMADB_COLLECTION"
     "DOCS_PATH=$DATA/documents"

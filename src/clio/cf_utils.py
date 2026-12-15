@@ -154,6 +154,8 @@ _UNIT_DISPLAY_ALIASES = {
     "degree_c":   "°C",
     "degrees_c":  "°C",
     "celsius":    "°C",
+    "degree_celsius":  "°C",
+    "degrees_celsius": "°C",
     "degf":       "°F",
     "deg_f":      "°F",
     "degree_f":   "°F",

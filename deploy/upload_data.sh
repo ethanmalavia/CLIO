@@ -13,13 +13,18 @@ if gcloud storage ls "$DEST/" >/dev/null 2>&1; then
     echo "$DEST already exists. Set a new DATA_VERSION in deploy/config.env to upload new data." >&2
     exit 1
 fi
-if ! ls "$LOCAL_NETCDF_DIR"/*.nc >/dev/null 2>&1; then
+if [ ! -f "$LOCAL_NETCDF_DIR/catalog.json" ] && ! ls "$LOCAL_NETCDF_DIR"/*.nc >/dev/null 2>&1; then
     echo "No .nc files in $LOCAL_NETCDF_DIR." >&2
     exit 1
 fi
 
 echo "==> Uploading NetCDF files to $DEST/netcdf/"
-gcloud storage cp "$LOCAL_NETCDF_DIR"/*.nc "$DEST/netcdf/"
+if [ -f "$LOCAL_NETCDF_DIR/catalog.json" ]; then
+    # Prepared by deploy/prepare_data.py: one folder per scenario.
+    gcloud storage rsync -r --exclude '.*\.partial$' "$LOCAL_NETCDF_DIR" "$DEST/netcdf"
+else
+    gcloud storage cp "$LOCAL_NETCDF_DIR"/*.nc "$DEST/netcdf/"
+fi
 
 if [ -f "${LOCAL_CHROMADB_DIR:-}/chroma.sqlite3" ]; then
     echo "==> Uploading Chroma DB to $DEST/chromadb/"

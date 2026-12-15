@@ -18,12 +18,13 @@ from flask_cors import CORS
 from dotenv import load_dotenv
 
 from clio.agent.orchestration import run_agent
+from clio.catalog import Catalog
 from clio.data_processor import ExportTooLargeError, export_region_netcdf, process_region
-from clio.cf_utils import detect_crs, get_cf_axes, get_transformers, dataset_prompt_block
+from clio.cf_utils import detect_crs, get_cf_axes, get_transformers
 
 load_dotenv()
 
-DS = xr.open_dataset(os.getenv("NETCDF_DATA_PATH"), chunks="auto")
+CATALOG = Catalog(os.getenv("NETCDF_DATA_PATH"))
 
 # /region/export limits. MAX_EXPORT_MB is the finished (compressed) file;
 # Cloud Run rejects responses over 32 MiB. MAX_EXPORT_SOURCE_MB is the
@@ -55,10 +56,11 @@ def _compute_lat_lon_bounds(dataset: xr.Dataset) -> dict:
     }
 
 
-_LAT_LON_BOUNDS = _compute_lat_lon_bounds(DS)
-_DATASET_BLOCK  = dataset_prompt_block(DS, lat_lon_bounds=_LAT_LON_BOUNDS)
+_LAT_LON_BOUNDS = _compute_lat_lon_bounds(CATALOG.any_dataset())
+_DATASET_BLOCK  = CATALOG.prompt_block(_LAT_LON_BOUNDS)
 
 app = Flask(__name__)
+app.json.sort_keys = False  # keep the catalog's variable order in the dropdown
 CORS(app)
 
 CURRENT_DIR  = Path(__file__).resolve().parent
@@ -81,7 +83,9 @@ def region_select():
       {
         "bbox":       {"sw": [lat, lon], "ne": [lat, lon]},
         "time_range": ["YYYY-MM-DD", "YYYY-MM-DD"],
-        "variable":   "my_variable"
+        "variable":   "my_variable",
+        "scenario":   "baseline",   (optional, default: the first one)
+        "layer":      1             (optional, for variables with model layers)
       }
     """
     body = request.get_json()
@@ -91,12 +95,14 @@ def region_select():
         return jsonify({"error": f"Body must include: {', '.join(required)}"}), 400
 
     try:
+        dataset, labels = CATALOG.resolve(body.get("scenario"), body["variable"], body.get("layer"))
         result = process_region(
-            dataset=DS,
+            dataset=dataset,
             bbox_latlon=body["bbox"],
             time_range=body["time_range"],
             variable=body["variable"],
         )
+        result["stats"] = {**labels, **result["stats"]}
         return jsonify(result), 200
 
     except ValueError as e:
@@ -119,14 +125,16 @@ def region_export():
         return jsonify({"error": f"Body must include: {', '.join(required)}"}), 400
 
     try:
+        dataset, _ = CATALOG.resolve(body.get("scenario"), body["variable"], body.get("layer"))
         data, filename = export_region_netcdf(
-            dataset=DS,
+            dataset=dataset,
             bbox_latlon=body["bbox"],
             time_range=body["time_range"],
             variable=body["variable"],
             max_bytes=int(MAX_EXPORT_MB * 1e6),
             max_source_bytes=int(MAX_EXPORT_SOURCE_MB * 1e6),
-            source_name=os.path.basename(os.getenv("NETCDF_DATA_PATH", "")),
+            source_name=os.path.basename(dataset.encoding.get("source", "")),
+            label=body.get("scenario") or "",
         )
         return send_file(
             BytesIO(data),
@@ -181,22 +189,7 @@ def query():
 
 @app.route("/dataset/info", methods=["GET"])
 def dataset_info():
-    axes                = get_cf_axes(DS)
-    t_dim               = axes["t_dim"]
-
-    skip = {"crs", "spatial_ref", "grid_mapping"}
-    variables = [v for v in DS.data_vars if v not in skip
-                 and DS[v].ndim > 0
-                 and "grid_mapping_name" not in DS[v].attrs]
-
-    return jsonify({
-        "variables":  variables,
-        "time_range": {
-            "start": str(DS[t_dim].values[0])[:10],
-            "end":   str(DS[t_dim].values[-1])[:10],
-        },
-        "lat_lon_bounds": _LAT_LON_BOUNDS,
-    }), 200
+    return jsonify({"scenarios": CATALOG.scenarios, "lat_lon_bounds": _LAT_LON_BOUNDS}), 200
 
 
 def _on_sigterm(signum, frame):

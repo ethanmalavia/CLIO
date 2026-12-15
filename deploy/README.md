@@ -67,7 +67,16 @@ Two of these need care:
 
 ### 1. Prepare the data locally
 
-- NetCDF files in `data/netcdf/` (or set `LOCAL_NETCDF_DIR` to where they are)
+- The scenario files, converted to the layout CLIO serves (one file per scenario and
+  variable, plus `catalog.json`). It marks no-data cells, re-chunks the files so a
+  selection loads quickly, and lists any source file that is missing or unreadable:
+
+  ```bash
+  python deploy/prepare_data.py data/data/netcdf/clioNewData data/prepared
+  ```
+
+  Then set `LOCAL_NETCDF_DIR=data/prepared` and `NETCDF_FILE=all`. To serve a single file
+  instead, put it in `LOCAL_NETCDF_DIR` and set `NETCDF_FILE` to its name.
 - The RAG source PDFs from the main README in `documents/rag/`
 - Optionally build the Chroma DB locally: fill in `.env`, run `python rag/rag_manager.py` and
   use `add`. This creates `data/chromadb/`. If you can't, step 4 builds it in Cloud Build.
@@ -173,8 +182,9 @@ Before doing that:
 - **The data becomes visible to everyone,** and on a free-tier key Google may use the
   prompts, which carry statistics from the data.
 
-## Comparing scenarios: one service per dataset
+## Serving single files: one service per dataset
 
+With `NETCDF_FILE=all`, one service offers every scenario in a dropdown. With a single file,
 CLIO serves one dataset per process. To compare the historical baseline with SSP5-8.5,
 run two services from the same image and bucket, each with its own config file:
 
