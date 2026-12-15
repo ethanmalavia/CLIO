@@ -3,13 +3,16 @@ Non-interactive Chroma DB build for Cloud Build (run by deploy/cloudbuild-chroma
 
 Embeds every document in DOCS_PATH exactly as rag/rag_manager.py's `add` command
 does (same loader, metadata, splitter and embedding function, imported from it),
-with two differences needed in the cloud:
+with three differences needed in the cloud:
   - metadata comes from DOCS_PATH/metadata.json instead of the interactive review;
   - requests are paced to EMBED_REQUESTS_PER_MINUTE (each chunk counts as one
     request; the free tier allows 100/minute) and EMBED_TOKENS_PER_MINUTE (the
-    free tier allows 30,000/minute), in small batches, and retried on 429.
+    free tier allows 30,000/minute), in small batches, and retried on 429;
+  - documents already in the collection (see CHROMADB_SEED_VERSION in
+    build_chromadb.sh) are kept and not embedded again.
 """
 import os
+import re
 import sys
 import time
 import uuid
@@ -52,7 +55,13 @@ def main():
     splitter = RecursiveCharacterTextSplitter(chunk_size=rm.CHUNK_SIZE, chunk_overlap=rm.CHUNK_OVERLAP)
     collection = client.get_or_create_collection(name=rm._default_collection(), embedding_function=ef)
 
+    # Windows or POSIX path, depending on where the document was embedded.
+    embedded = {re.split(r"[\\/]", m["source"])[-1] for m in collection.get(include=["metadatas"])["metadatas"]}
+
     for file_path in files:
+        if file_path.name in embedded:
+            print(f"{file_path.name}: already embedded", flush=True)
+            continue
         chunks = splitter.split_documents(rm._load_file(file_path, store[file_path.name]))
         print(f"{file_path.name}: {len(chunks)} chunks", flush=True)
         for i in range(0, len(chunks), BATCH_SIZE):

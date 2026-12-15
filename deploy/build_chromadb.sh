@@ -5,6 +5,10 @@
 # Embeds with rag/rag_manager.py's own code (see deploy/build_chromadb.py). The
 # title/author/year/DOI of each document come from deploy/rag_metadata.json, which
 # stands in for the interactive review.
+#
+# With CHROMADB_SEED_VERSION set (e.g. v1), starts from that version's Chroma DB and
+# embeds only documents it doesn't hold yet. The free tier allows 1,000 embedding
+# requests a day, which a full build of all documents exceeds.
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 require LOCAL_DOCS_DIR CHROMADB_COLLECTION
 
@@ -30,6 +34,12 @@ cp "$LOCAL_DOCS_DIR"/*.pdf "$STAGE/documents/"
 cp deploy/rag_metadata.json "$STAGE/documents/metadata.json"
 cp deploy/cloudbuild-chromadb.yaml deploy/build_chromadb.py "$STAGE/deploy/"
 find "$STAGE" -name __pycache__ -prune -exec rm -rf {} +
+
+if [ -n "${CHROMADB_SEED_VERSION:-}" ]; then
+    echo "==> Starting from the Chroma DB of $CHROMADB_SEED_VERSION"
+    mkdir -p "$STAGE/chromadb"
+    gcloud storage cp -r "gs://$BUCKET/$CHROMADB_SEED_VERSION/chromadb/*" "$STAGE/chromadb/"
+fi
 
 echo "==> Uploading source documents to $DEST/documents/"
 gcloud storage cp -n "$STAGE"/documents/* "$DEST/documents/"

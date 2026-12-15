@@ -121,8 +121,10 @@ bash deploy/build_chromadb.sh
 
 It embeds the PDFs with `rag/rag_manager.py`'s own code, taking each document's title,
 author, year and DOI from `deploy/rag_metadata.json`, and paces requests to fit the Gemini
-free tier (100 requests and 30,000 tokens per minute, 1,000 requests per day). The current
-documents need about 900 requests, so run it once per day at most on a free-tier key.
+free tier (100 requests and 30,000 tokens per minute, 1,000 requests per day). A full build
+of the current documents needs more than 1,000 requests, so on a free-tier key set
+`CHROMADB_SEED_VERSION` to a version that already has a Chroma DB: only the documents it
+doesn't hold are embedded.
 To deploy before the Chroma DB exists, set `RAG_ENABLED=false`: the app then starts with an
 empty knowledge base.
 
